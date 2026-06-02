@@ -1,3 +1,4 @@
+import argparse
 import pandas as pd
 import numpy as np
 import psycopg2
@@ -22,6 +23,7 @@ LOT_SIZE = 65
 BROKERAGE_PER_LEG = 0
 SLIPPAGE = 0.0
 
+TIMEFRAME_MINUTES = 1
 TRADE_LOG_FILE = "trade_log.csv"
 INDICATOR_LOG_FILE = "indicator_log.csv"
 
@@ -105,6 +107,32 @@ def get_nearest_expiry(conn, timestamp):
         return None
 
     return pd.to_datetime(df.iloc[0]["expiry"])
+
+
+def resample_to_timeframe(df: pd.DataFrame, timeframe_minutes: int) -> pd.DataFrame:
+    if timeframe_minutes == 1:
+        return df.copy()
+
+    if timeframe_minutes <= 0:
+        raise ValueError("timeframe_minutes must be a positive integer")
+
+    df = df.copy()
+    df = df.set_index("date")
+
+    frequency = f"{timeframe_minutes}min"
+    resampled = df.resample(frequency, label="right", closed="right").agg(
+        {
+            "open": "first",
+            "high": "max",
+            "low": "min",
+            "close": "last",
+            "volume": "sum",
+            "oi": "last",
+        }
+    )
+
+    resampled = resampled.dropna(subset=["open", "close"]).reset_index()
+    return resampled
 
 
 # =====================================================
@@ -310,11 +338,35 @@ def backtest(df, conn):
 
 def main():
 
+    parser = argparse.ArgumentParser(
+        description="Run MACD/StochRSI backtest on resampled future data."
+    )
+    parser.add_argument(
+        "--timeframe",
+        type=int,
+        default=TIMEFRAME_MINUTES,
+        help="Timeframe in minutes to aggregate raw 1-minute data (e.g. 1, 5, 10, 15)",
+    )
+    args = parser.parse_args()
+
     conn = get_connection()
 
     futures = load_futures_data(conn, START_DATE, END_DATE)
+    futures = resample_to_timeframe(futures, args.timeframe)
+
+    if args.timeframe != 1:
+        print(f"Resampled raw 1-minute data to {args.timeframe}-minute bars.")
 
     futures = compute_indicators(futures)
+
+    indicator_file = (
+        INDICATOR_LOG_FILE
+        if args.timeframe == 1
+        else f"indicator_log_{args.timeframe}m.csv"
+    )
+    trade_file = (
+        TRADE_LOG_FILE if args.timeframe == 1 else f"trade_log_{args.timeframe}m.csv"
+    )
 
     # Save indicator calculations to CSV for analysis
     indicator_cols = [
@@ -332,14 +384,14 @@ def main():
     ]
 
     try:
-        futures.loc[:, indicator_cols].to_csv(INDICATOR_LOG_FILE, index=False)
-        print(f"Wrote indicator log to {INDICATOR_LOG_FILE}")
+        futures.loc[:, indicator_cols].to_csv(indicator_file, index=False)
+        print(f"Wrote indicator log to {indicator_file}")
     except Exception as e:
         print("Failed to write indicator log:", e)
 
     trades = backtest(futures, conn)
 
-    trades.to_csv(TRADE_LOG_FILE, index=False)
+    trades.to_csv(trade_file, index=False)
 
     print(trades.head())
 
