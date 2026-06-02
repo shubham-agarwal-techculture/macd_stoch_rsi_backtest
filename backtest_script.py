@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 import psycopg2
 from ta.trend import MACD
+from ta.momentum import StochRSIIndicator
 
 
 # =====================================================
@@ -14,7 +15,7 @@ QUESTDB_DB = "qdb"
 QUESTDB_USER = "admin"
 QUESTDB_PASSWORD = "quest"
 
-START_DATE = "2026-05-21"
+START_DATE = "2026-01-01"
 END_DATE = "2026-05-31"
 
 LOT_SIZE = 65
@@ -107,42 +108,6 @@ def get_nearest_expiry(conn, timestamp):
 
 
 # =====================================================
-# STOCH RSI
-# =====================================================
-
-
-def calculate_rsi(series, period=14):
-
-    delta = series.diff()
-
-    gain = delta.clip(lower=0)
-    loss = -delta.clip(upper=0)
-
-    avg_gain = gain.ewm(alpha=1 / period, min_periods=period, adjust=False).mean()
-
-    avg_loss = loss.ewm(alpha=1 / period, min_periods=period, adjust=False).mean()
-
-    rs = avg_gain / avg_loss
-
-    return 100 - (100 / (1 + rs))
-
-
-def calculate_stoch_rsi(close, rsi_length=14, stoch_length=14, k_period=3, d_period=3):
-
-    rsi = calculate_rsi(close, rsi_length)
-
-    min_rsi = rsi.rolling(stoch_length).min()
-    max_rsi = rsi.rolling(stoch_length).max()
-
-    stoch_rsi = 100 * ((rsi - min_rsi) / (max_rsi - min_rsi))
-
-    k = stoch_rsi.rolling(k_period).mean()
-    d = k.rolling(d_period).mean()
-
-    return k, d
-
-
-# =====================================================
 # INDICATORS
 # =====================================================
 
@@ -150,14 +115,13 @@ def calculate_stoch_rsi(close, rsi_length=14, stoch_length=14, k_period=3, d_per
 def compute_indicators(df):
 
     macd_obj = MACD(close=df["close"], window_fast=12, window_slow=26, window_sign=9)
+    stochrsi_obj = StochRSIIndicator(close=df["close"], window=14, smooth1=3, smooth2=3)
 
     df["macd"] = macd_obj.macd()
     df["signal"] = macd_obj.macd_signal()
-
-    k, d = calculate_stoch_rsi(df["close"])
-
-    df["k"] = k
-    df["d"] = d
+    # we want values of k and d to be in 0-100 range for easier interpretation
+    df["k"] = stochrsi_obj.stochrsi_k() * 100
+    df["d"] = stochrsi_obj.stochrsi_d() * 100
 
     return df
 
