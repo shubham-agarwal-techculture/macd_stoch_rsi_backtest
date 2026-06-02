@@ -14,7 +14,7 @@ QUESTDB_DB = "qdb"
 QUESTDB_USER = "admin"
 QUESTDB_PASSWORD = "quest"
 
-START_DATE = "2026-05-01"
+START_DATE = "2026-05-21"
 END_DATE = "2026-05-31"
 
 LOT_SIZE = 65
@@ -22,6 +22,7 @@ BROKERAGE_PER_LEG = 0
 SLIPPAGE = 0.0
 
 TRADE_LOG_FILE = "trade_log.csv"
+INDICATOR_LOG_FILE = "indicator_log.csv"
 
 
 # =====================================================
@@ -350,6 +351,27 @@ def main():
     futures = load_futures_data(conn, START_DATE, END_DATE)
 
     futures = compute_indicators(futures)
+
+    # Save indicator calculations to CSV for analysis
+    indicator_cols = [
+        "date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "oi",
+        "macd",
+        "signal",
+        "k",
+        "d",
+    ]
+
+    try:
+        futures.loc[:, indicator_cols].to_csv(INDICATOR_LOG_FILE, index=False)
+        print(f"Wrote indicator log to {INDICATOR_LOG_FILE}")
+    except Exception as e:
+        print("Failed to write indicator log:", e)
 
     trades = backtest(futures, conn)
 
